@@ -144,6 +144,7 @@ jobs:
           fi
           mkdir -p "$HOME/.android"
           printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$HOME/.android/debug.keystore"
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
           keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
 
       - name: Set up Android SDK
@@ -164,6 +165,19 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
+
+      - name: Verify APK uses persistent keystore
+        if: steps.meta.outputs.should_build == 'true'
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          APK_SHA256=$("$APKSIGNER" verify --print-certs upstream_src/launcher/app/build/outputs/apk/release/app-release.apk | grep "SHA-256 digest" | head -n 1 | awk '{print $NF}' | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          KS_SHA256=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android | grep "SHA256:" | head -n 1 | awk '{print $2}' | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          echo "Expected keystore SHA256: $KS_SHA256"
+          echo "Built APK SHA256:       $APK_SHA256"
+          if [ -z "$KS_SHA256" ] || [ "$KS_SHA256" != "$APK_SHA256" ]; then
+            echo "::error::APK was NOT signed with ANDROID_DEBUG_KEYSTORE_BASE64!"
+            exit 1
+          fi
 
       - name: Prepare versioned APK and release notes
         if: steps.meta.outputs.should_build == 'true'
